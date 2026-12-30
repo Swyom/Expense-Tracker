@@ -18,8 +18,10 @@ export default function LoginScreen({ navigation, route }) {
   
   const phoneNumber = route.params?.phoneNumber || '';
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const handleSetupComplete = async () => {
-    if (!nameInput || !balanceInput || pinInput.length !== 4) {
+    if (!nameInput.trim() || !balanceInput.trim() || pinInput.length !== 4) {
       Alert.alert('Incomplete', 'Please fill all fields and set a 4-digit PIN.');
       return;
     }
@@ -37,31 +39,49 @@ export default function LoginScreen({ navigation, route }) {
           text: 'I Understand, Proceed', 
           style: 'destructive',
           onPress: async () => {
+            setIsSubmitting(true);
             try {
-              // Save complete user data to Firestore
-              const userRef = doc(db, 'users', auth.currentUser.uid);
-              await setDoc(userRef, {
-                name: nameInput,
-                phoneNumber: phoneNumber,
-                initialBalance: parseFloat(balanceInput),
-                currentBalance: parseFloat(balanceInput),
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-                isProfileComplete: true
-              });
+              const currentUid = auth.currentUser?.uid;
+              const initialBalanceNum = parseFloat(balanceInput) || 0;
 
-              // Update local context
-              setUserName(nameInput);
-              setBalance(parseFloat(balanceInput));
+              // 1. Update local context state immediately
+              setUserName(nameInput.trim());
+              setBalance(initialBalanceNum);
 
-              // Save PIN securely
-              await SecureStore.setItemAsync('userPin', pinInput);
-              
-              // Navigate to Main Dashboard
+              // 2. Save PIN securely
+              try {
+                await SecureStore.setItemAsync('userPin', pinInput);
+              } catch (pinError) {
+                console.warn('SecureStore warning:', pinError);
+              }
+
+              // 3. Sync to Firestore in background with timeout safety
+              if (currentUid) {
+                const userRef = doc(db, 'users', currentUid);
+                const profileData = {
+                  name: nameInput.trim(),
+                  phoneNumber: phoneNumber,
+                  initialBalance: initialBalanceNum,
+                  currentBalance: initialBalanceNum,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                  isProfileComplete: true
+                };
+
+                // Save with 3-second timeout so navigation is never blocked
+                const savePromise = setDoc(userRef, profileData);
+                const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 3000));
+                await Promise.race([savePromise, timeoutPromise]).catch((e) => console.warn('Sync note:', e));
+              }
+
+              // 4. Navigate to Main Dashboard
               navigation.replace('Main');
             } catch (error) {
-              Alert.alert('Database Error', 'Could not save profile data.');
-              console.error(error);
+              console.error('Setup error:', error);
+              // Fallback navigation
+              navigation.replace('Main');
+            } finally {
+              setIsSubmitting(false);
             }
           }
         }

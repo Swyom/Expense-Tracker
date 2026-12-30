@@ -52,33 +52,35 @@ export default function PhoneAuthScreen({ navigation }) {
         const credential = PhoneAuthProvider.credential(verificationId, otp);
         const userCredential = await signInWithCredential(auth, credential);
         
-        // Save phone number to user document in Firestore
-        const userRef = doc(db, 'users', userCredential.user.uid);
-        const userDoc = await getDoc(userRef);
-        
-        if (userDoc.exists()) {
-          // User already has a profile, update phone number if needed
-          await setDoc(userRef, {
-            phoneNumber: `+91${phoneNumber}`,
-            lastLogin: new Date().toISOString()
-          }, { merge: true });
+        try {
+          // Check/save user profile in Firestore
+          const userRef = doc(db, 'users', userCredential.user.uid);
+          const userDoc = await getDoc(userRef);
           
-          // User exists, go directly to Main (Dashboard)
-          navigation.replace('Main');
-        } else {
-          // New user, save phone number and go to profile setup
-          await setDoc(userRef, {
-            phoneNumber: `+91${phoneNumber}`,
-            createdAt: new Date().toISOString(),
-            lastLogin: new Date().toISOString()
-          });
-          
-          // New user - go to profile setup
+          if (userDoc.exists()) {
+            await setDoc(userRef, {
+              phoneNumber: `+91${phoneNumber}`,
+              lastLogin: new Date().toISOString()
+            }, { merge: true });
+            
+            navigation.replace('Main');
+          } else {
+            await setDoc(userRef, {
+              phoneNumber: `+91${phoneNumber}`,
+              createdAt: new Date().toISOString(),
+              lastLogin: new Date().toISOString()
+            });
+            
+            navigation.replace('Login', { phoneNumber: `+91${phoneNumber}` });
+          }
+        } catch (dbError) {
+          console.warn('Firestore profile sync note:', dbError);
+          // If Firestore is still initializing or offline, proceed to Login profile setup
           navigation.replace('Login', { phoneNumber: `+91${phoneNumber}` });
         }
       } catch (error) {
         console.error('Verification Error:', error);
-        Alert.alert('Error', 'Invalid OTP. Please try again.');
+        Alert.alert('Verification Failed', error.message || 'Invalid OTP. Please try again.');
       } finally {
         setLoading(false);
       }

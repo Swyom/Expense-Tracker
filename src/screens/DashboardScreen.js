@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import { 
   View, Text, StyleSheet, TouchableOpacity, FlatList, 
   ActivityIndicator, Animated, Dimensions, Alert, Modal, TextInput, 
@@ -10,10 +10,11 @@ import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import { LineChart } from 'react-native-chart-kit';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
+import { FinanceContext } from '../context/FinanceContext';
 
 // Import Firebase
 import { auth, db } from '../config/firebase';
-import { doc, onSnapshot, collection, query, where, orderBy, addDoc, updateDoc, increment, getDocs } from 'firebase/firestore';
+import { doc, onSnapshot, collection, query, where, addDoc, updateDoc, increment, getDocs } from 'firebase/firestore';
 
 // Configure Notifications
 Notifications.setNotificationHandler({
@@ -31,8 +32,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 const { width } = Dimensions.get('window');
 
-// ⚠️ PASTE YOUR GEMINI API KEY HERE
-const GEMINI_API_KEY = "AIzaSyDn3CQWDczkph14EU4kTQpwbeSjqFR944s"; 
+const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || "AIzaSyDn3CQWDczkph14EU4kTQpwbeSjqFR944s"; 
 
 const CATEGORIES = [
   'Food & Dining', 'Health & Gym', 'Software/Cloud', 
@@ -54,9 +54,10 @@ const CATEGORY_MAP = {
 };
 
 export default function DashboardScreen({ navigation }) {
-  const [userData, setUserData] = useState(null);
+  const { userName: contextUserName, balance: contextBalance } = useContext(FinanceContext);
+  const [userData, setUserData] = useState({ name: contextUserName || 'User', currentBalance: contextBalance || 0 });
   const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   
   // UI Toggles - Hidden by default for privacy
@@ -136,13 +137,15 @@ export default function DashboardScreen({ navigation }) {
     });
 
     const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('uid', '==', uid), orderBy('timestamp', 'desc'));
+    const q = query(txRef, where('uid', '==', uid));
     
     const unsubscribeTx = onSnapshot(q, (querySnapshot) => {
       const txs = [];
-      querySnapshot.forEach((doc) => {
-        txs.push({ id: doc.id, ...doc.data() });
+      querySnapshot.forEach((docSnap) => {
+        txs.push({ id: docSnap.id, ...docSnap.data() });
       });
+      // Sort client-side to prevent Firestore composite index requirements
+      txs.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setTransactions(txs);
       setLoading(false);
@@ -374,6 +377,7 @@ export default function DashboardScreen({ navigation }) {
                 await addDoc(collection(db, 'transactions'), {
                   uid: auth.currentUser.uid,
                   amount: parseFloat(payAmount),
+                  payee: targetName,
                   reason: finalReason,
                   category: payCategory,
                   type: 'debit',
@@ -511,9 +515,10 @@ export default function DashboardScreen({ navigation }) {
     );
   };
 
-  if (loading || !userData || !metrics) return <View style={[styles.container, styles.center]}><ActivityIndicator size="large" color="#00E5FF" /></View>;
+  if (loading && !userData) return <View style={[styles.container, styles.center]}><ActivityIndicator size="large" color="#00E5FF" /></View>;
 
-  const displayBalance = showSafeToSpend ? metrics.safeToSpend : metrics.currentBalance;
+  const currentMetrics = metrics || calculateMetrics();
+  const displayBalance = showSafeToSpend ? (currentMetrics?.safeToSpend ?? 0) : (currentMetrics?.currentBalance ?? 0);
 
   return (
     <SafeAreaView style={styles.container}>

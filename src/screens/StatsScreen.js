@@ -14,8 +14,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-const screenWidth = Dimensions.get('window').width;
-const GEMINI_API_KEY = "AIzaSyDn3CQWDczkph14EU4kTQpwbeSjqFR944s"; // ⚠️ PASTE YOUR KEY HERE
+const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || "AIzaSyDn3CQWDczkph14EU4kTQpwbeSjqFR944s";
 
 const CATEGORY_MAP = {
   'Food & Dining': { icon: 'hamburger', color: '#F59E0B' },
@@ -54,13 +53,15 @@ export default function StatsScreen() {
     if (!auth.currentUser) return;
     const uid = auth.currentUser.uid;
     const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('uid', '==', uid), orderBy('timestamp', 'desc'));
+    const q = query(txRef, where('uid', '==', uid));
     
     const unsubscribeTx = onSnapshot(q, (querySnapshot) => {
       const txs = [];
-      querySnapshot.forEach((doc) => {
-        txs.push({ id: doc.id, ...doc.data() });
+      querySnapshot.forEach((docSnap) => {
+        txs.push({ id: docSnap.id, ...docSnap.data() });
       });
+      // Sort client-side to avoid composite index requirements
+      txs.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
       setTransactions(txs);
       setLoading(false);
     });

@@ -27,11 +27,12 @@ export default function HistoryScreen({ navigation }) {
 
   useEffect(() => {
     if (!auth.currentUser) return;
-    const q = query(collection(db, 'transactions'), where('uid', '==', auth.currentUser.uid), orderBy('timestamp', 'desc'));
+    const q = query(collection(db, 'transactions'), where('uid', '==', auth.currentUser.uid));
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const txs = [];
-      snapshot.forEach((doc) => txs.push({ id: doc.id, ...doc.data() }));
+      snapshot.forEach((docSnap) => txs.push({ id: docSnap.id, ...docSnap.data() }));
+      txs.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
       setTransactions(txs);
       setLoading(false);
     });

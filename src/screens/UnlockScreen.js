@@ -73,21 +73,26 @@ export default function UnlockScreen({ navigation }) {
 
   const unlockApp = async () => {
     try {
-      // 2. Fetch the user's data from Firestore using their unique ID
+      if (!auth.currentUser) {
+        return navigation.replace('PhoneAuth');
+      }
+
+      // Fetch the user's data from Firestore using their unique ID
       const docRef = doc(db, 'users', auth.currentUser.uid);
       const docSnap = await getDoc(docRef);
       
       if (docSnap.exists()) {
         const userData = docSnap.data();
-        setUserName(userData.name);
-        setBalance(userData.currentBalance);
-        navigation.replace('Main'); // Everything is setup, go to Dashboard
+        if (userData.name) setUserName(userData.name);
+        if (userData.currentBalance !== undefined) setBalance(userData.currentBalance);
+        navigation.replace('Main');
       } else {
-        // User is authenticated via OTP, but hasn't set up their profile/PIN yet
         navigation.replace('Login'); 
       }
     } catch (error) {
-      Alert.alert('Error', 'Could not connect to secure server.');
+      console.warn('Unlock offline fallback note:', error);
+      // If PIN/Biometrics passed, allow user into Main dashboard
+      navigation.replace('Main');
     }
   };
 

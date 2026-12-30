@@ -1,6 +1,7 @@
 import React, { useContext } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
-import { FinanceContext } from '../../App';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { FinanceContext } from '../context/FinanceContext';
 
 export default function AnalyticsScreen() {
   const { balance, transactions } = useContext(FinanceContext);

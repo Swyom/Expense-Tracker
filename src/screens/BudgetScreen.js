@@ -1,8 +1,7 @@
-import React, { useContext, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, ActivityIndicator, LayoutAnimation, UIManager, Platform, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { FinanceContext } from '../context/FinanceContext';
+import { Ionicons } from '@expo/vector-icons';
 
 // Import Firebase
 import { auth, db } from '../config/firebase';
@@ -12,7 +11,6 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-// Ensure this matches the categories from ScannerScreen
 const CATEGORIES = [
   'Food & Dining', 'Health & Gym', 'Software/Cloud', 
   'Entertainment', 'Education', 'Shopping', 
@@ -20,15 +18,19 @@ const CATEGORIES = [
 ];
 
 export default function BudgetScreen() {
-  const { transactions } = useContext(FinanceContext);
+  const [transactions, setTransactions] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(true);
   
+  // Modals
   const [modalVisible, setModalVisible] = useState(false);
   const [goalModalVisible, setGoalModalVisible] = useState(false);
+  const [depositModalVisible, setDepositModalVisible] = useState(false);
   
   const [editingBudget, setEditingBudget] = useState(null);
+  const [selectedGoalForDeposit, setSelectedGoalForDeposit] = useState(null);
+  const [depositAmountInput, setDepositAmountInput] = useState('');
   
   // Budget Form states
   const [category, setCategory] = useState('Food & Dining');
@@ -43,31 +45,42 @@ export default function BudgetScreen() {
     const uid = auth.currentUser.uid;
     const currentMonth = new Date().toISOString().slice(0, 7); 
 
-    // Listen for Budgets
+    // 1. Listen for Budgets
     const budgetsRef = collection(db, 'budgets');
     const qBudgets = query(budgetsRef, where('uid', '==', uid), where('month', '==', currentMonth));
     
     const unsubBudgets = onSnapshot(qBudgets, (querySnapshot) => {
       const budgetList = [];
-      querySnapshot.forEach((doc) => budgetList.push({ id: doc.id, ...doc.data() }));
+      querySnapshot.forEach((docSnap) => budgetList.push({ id: docSnap.id, ...docSnap.data() }));
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setBudgets(budgetList);
     });
 
-    // Listen for Goals
+    // 2. Listen for Goals
     const goalsRef = collection(db, 'goals');
     const qGoals = query(goalsRef, where('uid', '==', uid));
     
     const unsubGoals = onSnapshot(qGoals, (querySnapshot) => {
       const goalList = [];
-      querySnapshot.forEach((doc) => goalList.push({ id: doc.id, ...doc.data() }));
+      querySnapshot.forEach((docSnap) => goalList.push({ id: docSnap.id, ...docSnap.data() }));
       setGoals(goalList);
+    });
+
+    // 3. Listen for Live Transactions
+    const txRef = collection(db, 'transactions');
+    const qTx = query(txRef, where('uid', '==', uid));
+    
+    const unsubTx = onSnapshot(qTx, (querySnapshot) => {
+      const txList = [];
+      querySnapshot.forEach((docSnap) => txList.push({ id: docSnap.id, ...docSnap.data() }));
+      setTransactions(txList);
       setLoading(false);
     });
 
     return () => {
       unsubBudgets();
       unsubGoals();
+      unsubTx();
     };
   }, []);
 
@@ -75,21 +88,21 @@ export default function BudgetScreen() {
     const currentMonth = new Date().toISOString().slice(0, 7);
     return transactions
       .filter(t => t.category === categoryName && t.type === 'debit' && t.timestamp?.startsWith(currentMonth))
-      .reduce((acc, curr) => acc + curr.amount, 0);
+      .reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
   };
 
   const calculateTotalMonthlySpend = () => {
     const currentMonth = new Date().toISOString().slice(0, 7);
     return transactions
       .filter(t => t.type === 'debit' && t.timestamp?.startsWith(currentMonth))
-      .reduce((acc, curr) => acc + curr.amount, 0);
+      .reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
   };
 
   const calculateTotalIncome = () => {
     const currentMonth = new Date().toISOString().slice(0, 7);
     return transactions
       .filter(t => t.type === 'credit' && t.timestamp?.startsWith(currentMonth))
-      .reduce((acc, curr) => acc + curr.amount, 0);
+      .reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
   };
 
   const handleSaveBudget = async () => {
@@ -120,15 +133,17 @@ export default function BudgetScreen() {
   };
 
   const handleSaveGoal = async () => {
-    if (!goalName || !goalTarget) return Alert.alert('Error', 'Fill all fields');
+    if (!goalName.trim() || !goalTarget) return Alert.alert('Error', 'Fill all fields');
+    const targetNum = parseFloat(goalTarget);
+    if (isNaN(targetNum) || targetNum <= 0) return Alert.alert('Error', 'Please enter a valid target amount');
     
     setLoading(true);
     try {
       await addDoc(collection(db, 'goals'), {
         uid: auth.currentUser.uid,
-        name: goalName,
-        target: parseFloat(goalTarget),
-        currentAmount: 0, // NEW: Start at 0
+        name: goalName.trim(),
+        target: targetNum,
+        currentAmount: 0,
         createdAt: new Date().toISOString()
       });
       setGoalModalVisible(false);
@@ -141,61 +156,64 @@ export default function BudgetScreen() {
     setLoading(false);
   };
 
-  // --- NEW: Active Contribution Engine ---
-  const handleContributeToGoal = (goal) => {
-    Alert.prompt(
-      `Fund ${goal.name}`,
-      `How much are you moving to this goal?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Deposit",
-          onPress: async (amount) => {
-            const depositAmount = parseFloat(amount);
-            if (!amount || isNaN(depositAmount) || depositAmount <= 0) return;
-            
-            try {
-              const uid = auth.currentUser.uid;
-              
-              // 1. Check if user has enough main balance
-              const userRef = doc(db, 'users', uid);
-              const userSnap = await getDoc(userRef);
-              if (userSnap.exists() && userSnap.data().currentBalance < depositAmount) {
-                return Alert.alert("Insufficient Funds", "You don't have enough balance to make this deposit.");
-              }
+  const openDepositModal = (goal) => {
+    setSelectedGoalForDeposit(goal);
+    setDepositAmountInput('');
+    setDepositModalVisible(true);
+  };
 
-              // 2. Add to Goal
-              const newTotal = (goal.currentAmount || 0) + depositAmount;
-              await updateDoc(doc(db, 'goals', goal.id), {
-                currentAmount: newTotal,
-                updatedAt: new Date().toISOString()
-              });
+  const handleExecuteDeposit = async () => {
+    if (!selectedGoalForDeposit) return;
+    const depositAmount = parseFloat(depositAmountInput);
+    if (isNaN(depositAmount) || depositAmount <= 0) {
+      Alert.alert("Invalid Amount", "Please enter a valid deposit amount.");
+      return;
+    }
 
-              // 3. Deduct from Main User Balance
-              await updateDoc(userRef, {
-                currentBalance: increment(-depositAmount)
-              });
+    setLoading(true);
+    try {
+      const uid = auth.currentUser.uid;
+      const userRef = doc(db, 'users', uid);
+      const userSnap = await getDoc(userRef);
 
-              // 4. Log it as a "Transfer" transaction so the ledger is accurate
-              await addDoc(collection(db, 'transactions'), {
-                uid: uid,
-                amount: depositAmount,
-                reason: `Funded Goal: ${goal.name}`,
-                category: 'Transfers',
-                type: 'debit', // Money left the main wallet
-                timestamp: new Date().toISOString()
-              });
+      if (userSnap.exists() && (userSnap.data().currentBalance || 0) < depositAmount) {
+        setLoading(false);
+        return Alert.alert("Insufficient Funds", "You do not have enough wallet balance to make this deposit.");
+      }
 
-            } catch (error) {
-              Alert.alert("Error", "Could not process deposit.");
-            }
-          }
-        }
-      ],
-      "plain-text",
-      "",
-      "number-pad"
-    );
+      // 1. Add to Goal
+      const newTotal = (selectedGoalForDeposit.currentAmount || 0) + depositAmount;
+      await updateDoc(doc(db, 'goals', selectedGoalForDeposit.id), {
+        currentAmount: newTotal,
+        updatedAt: new Date().toISOString()
+      });
+
+      // 2. Deduct from Main User Balance
+      await updateDoc(userRef, {
+        currentBalance: increment(-depositAmount)
+      });
+
+      // 3. Log transaction
+      await addDoc(collection(db, 'transactions'), {
+        uid: uid,
+        amount: depositAmount,
+        payee: selectedGoalForDeposit.name,
+        reason: `Funded Goal: ${selectedGoalForDeposit.name}`,
+        category: 'Transfers',
+        type: 'debit',
+        timestamp: new Date().toISOString()
+      });
+
+      setDepositModalVisible(false);
+      setSelectedGoalForDeposit(null);
+      setDepositAmountInput('');
+      Alert.alert("Success!", `₹${depositAmount.toLocaleString()} allocated to ${selectedGoalForDeposit.name}.`);
+    } catch (error) {
+      console.error("Deposit error:", error);
+      Alert.alert("Error", "Could not process deposit.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const deleteBudget = (id) => {
@@ -215,7 +233,9 @@ export default function BudgetScreen() {
   const totalMonthlySpend = calculateTotalMonthlySpend();
   const totalIncome = calculateTotalIncome();
 
-  if (loading) return <View style={[styles.container, styles.center]}><ActivityIndicator size="large" color="#00E5FF" /></View>;
+  if (loading && budgets.length === 0 && goals.length === 0) {
+    return <View style={[styles.container, styles.center]}><ActivityIndicator size="large" color="#00E5FF" /></View>;
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -234,7 +254,7 @@ export default function BudgetScreen() {
               <Text style={[styles.summaryValue, { color: '#F43F5E' }]}>-₹{totalMonthlySpend.toFixed(0)}</Text>
             </View>
             <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Gross Saved</Text>
+              <Text style={styles.summaryLabel}>Net Balance</Text>
               <Text style={[styles.summaryValue, { color: (totalIncome - totalMonthlySpend) >= 0 ? '#00E5FF' : '#F43F5E' }]}>
                 ₹{(totalIncome - totalMonthlySpend).toFixed(0)}
               </Text>
@@ -258,21 +278,21 @@ export default function BudgetScreen() {
 
         {goals.map((goal) => {
           const savedSoFar = goal.currentAmount || 0;
-          const progress = Math.min(savedSoFar / goal.target, 1);
+          const progress = goal.target > 0 ? Math.min(savedSoFar / goal.target, 1) : 0;
           
           return (
             <View key={goal.id} style={styles.goalCard}>
               <View style={styles.goalHeader}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.goalName}>🎯 {goal.name}</Text>
                   <Text style={styles.goalTargetText}>Target: ₹{goal.target.toLocaleString()}</Text>
                 </View>
                 <View style={styles.goalActions}>
-                  <TouchableOpacity style={styles.depositBtn} onPress={() => handleContributeToGoal(goal)}>
+                  <TouchableOpacity style={styles.depositBtn} onPress={() => openDepositModal(goal)}>
                     <Ionicons name="add" size={20} color="#0B0F19" />
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => deleteGoal(goal.id)}>
-                    <Ionicons name="trash-outline" size={20} color="#475569" />
+                    <Ionicons name="trash-outline" size={20} color="#F43F5E" />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -402,6 +422,38 @@ export default function BudgetScreen() {
               </TouchableOpacity>
               <TouchableOpacity style={[styles.modalSaveButton, {backgroundColor: '#10B981'}]} onPress={handleSaveGoal} disabled={loading}>
                 {loading ? <ActivityIndicator color="#000" /> : <Text style={styles.modalSaveText}>CREATE GOAL</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* --- CROSS-PLATFORM DEPOSIT TO GOAL MODAL --- */}
+      <Modal visible={depositModalVisible} transparent animationType="fade">
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Fund Goal: {selectedGoalForDeposit?.name}</Text>
+            <Text style={{ color: '#94A3B8', fontSize: 13, marginBottom: 16 }}>
+              Target: ₹{selectedGoalForDeposit?.target?.toLocaleString()} | Current: ₹{selectedGoalForDeposit?.currentAmount?.toLocaleString() || 0}
+            </Text>
+
+            <Text style={styles.modalLabel}>AMOUNT TO DEPOSIT (₹)</Text>
+            <TextInput 
+              style={styles.modalInput} 
+              value={depositAmountInput} 
+              onChangeText={setDepositAmountInput} 
+              placeholder="e.g. 500" 
+              placeholderTextColor="#64748B" 
+              keyboardType="numeric" 
+              autoFocus 
+            />
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={() => setDepositModalVisible(false)}>
+                <Text style={styles.modalCancelText}>CANCEL</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modalSaveButton, {backgroundColor: '#10B981'}]} onPress={handleExecuteDeposit} disabled={loading}>
+                {loading ? <ActivityIndicator color="#000" /> : <Text style={styles.modalSaveText}>DEPOSIT FUNDS</Text>}
               </TouchableOpacity>
             </View>
           </View>

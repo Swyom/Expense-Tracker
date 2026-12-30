@@ -79,7 +79,9 @@ export default function ProfileScreen({ navigation }) {
       if (value) {
         const { status } = await Notifications.requestPermissionsAsync();
         if (status === 'granted') {
-          const token = await Notifications.getExpoPushTokenAsync({ projectId: 'your-expo-project-id' });
+          const token = await Notifications.getExpoPushTokenAsync({ 
+            projectId: '49a9f946-b180-4ece-8b8b-9b7fb57fcef3' 
+          });
           const userRef = doc(db, 'users', auth.currentUser.uid);
           await updateDoc(userRef, { pushNotificationsEnabled: true, pushToken: token.data, updatedAt: new Date().toISOString() });
           setPushNotifications(true);

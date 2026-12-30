@@ -43,15 +43,15 @@ export default function ChildReportScreen({ route, navigation }) {
 
     const q = query(
       collection(db, 'transactions'), 
-      where('uid', '==', childId), 
-      orderBy('timestamp', 'desc')
+      where('uid', '==', childId)
     );
     
     const unsubscribe = onSnapshot(q, 
       (snapshot) => {
         if (!isMounted) return;
         const txs = [];
-        snapshot.forEach((doc) => txs.push({ id: doc.id, ...doc.data() }));
+        snapshot.forEach((docSnap) => txs.push({ id: docSnap.id, ...docSnap.data() }));
+        txs.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
         setTransactions(txs);
         setLoading(false);
         setRefreshing(false);
